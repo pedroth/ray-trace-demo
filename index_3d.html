@@ -273,12 +273,13 @@
         requestAnimationFrame(() => play({ oldT: new Date().getTime(), time: 0 }));
 
 
-        const PARAMS = localStorage.getItem("PARAMS") ?? {
+        const PARAMS = {
             ...CAMERA_PARAMS,
             mode: "parallel",
             useParallel: true,
             squareRender: false,
             budget: 10000,
+            ...localStorage.getItem("PARAMS"),
         };
         // gui
         const pane = new Pane({ title: "Parameters" });
@@ -290,6 +291,7 @@
         pane.addBinding(PARAMS, "useCache", { label: "cache" });
         pane.addBinding(PARAMS, "isBiased", { label: "is biased" });
         pane.addBinding(PARAMS, "isRecursive", { label: "is recursive" });
+        pane.addBinding(PARAMS, "isMetro", { label: "Metropolis sampling" });
         const select = pane.addBinding(PARAMS, 'mode', {
             options: {
                 default: 'default',

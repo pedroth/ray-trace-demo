@@ -2,7 +2,7 @@ import Color from "./Color.js";
 import { CHANNELS } from "./Constants.js";
 import MyWorker from "./Utils.js";
 import Ray from "./Ray.js";
-import { rayTraceFor, rayTrace} from "./RayTrace.js";
+import { getRayTracer } from "./RayTrace.js";
 import { randomPointInSphere } from "./Utils.js";
 import Vec, { Vec2, Vec3 } from "./Vector.js";
 
@@ -15,6 +15,7 @@ export const PARAMS = {
   useCache: false,
   isBiased: true,
   isRecursive: true,
+  isMetro: false,
 };
 
 const NumberOfWorkers = navigator.hardwareConcurrency;
@@ -168,14 +169,14 @@ export default class Camera {
     const gamma = params.gamma;
     const isBiased = params.isBiased;
     const invSamples = (isBiased ? bounces : 1) / samplesPerPxl
-    const isRecursive = params.isRecursive;
+    const trace = getRayTracer(params);
     const lambda = ray => {
       let c = Color.BLACK;
       for (let i = 0; i < samplesPerPxl; i++) {
         const epsilon = randomPointInSphere().scale(variance);
         const epsilonOrtho = epsilon.sub(ray.dir.scale(epsilon.dot(ray.dir)));
         const r = Ray(ray.init, ray.dir.add(epsilonOrtho).normalize());
-        let sampleColor = isRecursive ? rayTrace(r, scene, params) : rayTraceFor(r, scene, params);
+        let sampleColor = trace(r, scene, params);
         sampleColor = sampleColor.clamp(0, Color.MAX_COLOR_CLAMP);
         c = c.add(sampleColor);
       }
@@ -195,7 +196,7 @@ export default class Camera {
         const gamma = params.gamma;
         const isBiased = params.isBiased;
         const invSamples = (isBiased ? bounces : 1) / samplesPerPxl
-        const isRecursive = params.isRecursive;
+        const trace = getRayTracer(params);
         // canvas 
         const w = canvas.width;
         const h = canvas.height;
@@ -220,7 +221,7 @@ export default class Camera {
           const r = Ray(ray.init, ray.dir.add(epsilonOrtho).normalize());
           let c = Color.BLACK;
           for (let j = 0; j < samplesPerPxl; j++) {
-            let sampleColor = isRecursive ? rayTrace(r, scene, params) : rayTraceFor(r, scene, params);
+            let sampleColor = trace(r, scene, params);
             sampleColor = sampleColor.clamp(0, Color.MAX_COLOR_CLAMP);
             c = c.add(sampleColor);
           }

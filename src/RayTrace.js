@@ -122,6 +122,58 @@ export function rayTrace(ray, scene, options) {
 }
 
 /**
+ * Selects between two scattered paths using their relative brightness.
+ */
+export function traceMetro(ray, scene, options) {
+    const { bounces, importanceSampling, useCache } = options;
+    if (bounces < 0) return Color.BLACK;
+    const hit = scene.interceptWith(ray);
+    if (!hit) return Color.BLACK;
+
+    const [_, p, e] = hit;
+    const mat = e.material;
+    const isDiffuse = mat.type === "Diffuse";
+    if (useCache && isDiffuse) {
+        const cachedColor = metroCache.get(p);
+        if (cachedColor) return cachedColor;
+    }
+
+    const albedo = e.color ?? e.colors[0];
+    if (e.emissive) {
+        if (useCache && isDiffuse) metroCache.set(p, albedo);
+        return albedo;
+    }
+
+    const normal = e.normalToPoint(p);
+    const directColor = (importanceSampling && isDiffuse)
+        ? albedo.mul(colorFromLight(p, normal, scene))
+        : Color.BLACK;
+    if (bounces <= 0) return directColor;
+
+    let scatterRay = mat.scatter(ray, p, e);
+    const scatterRayStar = mat.scatter(ray, p, e);
+    const nextOptions = { ...options, bounces: bounces - 1 };
+    let scatterColor = rayTrace(scatterRay, scene, nextOptions);
+    const scatterColorStar = rayTrace(scatterRayStar, scene, nextOptions);
+    const brightness = scatterColor.toGray().red;
+    const brightnessStar = scatterColorStar.toGray().red;
+    const probability = brightness > 0 ? Math.min(1, brightnessStar / brightness) : (brightnessStar > 0 ? 1 : 0);
+    if (Math.random() < probability) {
+        scatterRay = scatterRayStar;
+        scatterColor = scatterColorStar;
+    }
+
+    const attenuation = Math.abs(normal.dot(scatterRay.dir));
+    const finalColor = directColor.add(albedo.mul(scatterColor).scale(attenuation));
+    if (useCache && isDiffuse) metroCache.set(p, finalColor);
+    return finalColor;
+}
+
+export function getRayTracer(options) {
+    return options.isMetro ? traceMetro : (options.isRecursive ? rayTrace : rayTraceFor);
+}
+
+/**
  * Samples lights directly to reduce noise.
  */
 function colorFromLight(p0, normal, scene) {
@@ -183,3 +235,4 @@ const lightColorCache = (gridSpace) => {
     return ans;
 };
 const cache = lightColorCache(0.025);
+const metroCache = lightColorCache(0.025);
