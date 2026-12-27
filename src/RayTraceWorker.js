@@ -3,8 +3,10 @@ import Scene from "./Scene.js"
 import Vec from "./Vector.js"
 import Color from "./Color.js"
 import Ray from "./Ray.js"
-import { getRayTracer } from "./RayTrace.js";
+import { getRayTracer, clearCache } from "./RayTrace.js";
 import { randomPointInSphere } from "./Utils.js";
+
+let cachedScene;
 
 function main(inputs) {
     const {
@@ -16,6 +18,10 @@ function main(inputs) {
         scene: serializedScene,
         camera: serializedCamera,
     } = inputs;
+    if (params.scene !== cachedScene) {
+        clearCache();
+        cachedScene = params.scene;
+    }
     const scene = Scene.deserialize(serializedScene);
     const camera = Camera.deserialize(serializedCamera);
     const rayGen = camera.rayFromImage(width, height);

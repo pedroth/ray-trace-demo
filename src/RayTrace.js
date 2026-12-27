@@ -232,7 +232,20 @@ const lightColorCache = (gridSpace) => {
         return point2ColorMap[h];
     };
 
+    ans.clear = () => {
+        for (const h in point2ColorMap) delete point2ColorMap[h];
+        for (const h in point2Ite) delete point2Ite[h];
+    };
+
     return ans;
 };
 const cache = lightColorCache(0.025);
 const metroCache = lightColorCache(0.025);
+
+/**
+ * Cached radiance is only valid for the scene where it was computed.
+ */
+export function clearCache() {
+    cache.clear();
+    metroCache.clear();
+}

@@ -26,7 +26,12 @@
     import Vec, { Vec2 } from "./src/Vector.js";
     import { Pane } from "./tweakpane-4.0.4.min.js";
     import localStorage from "./src/LocalStorage.js"
+    import { sdfIntercept, Line, Point } from "./src/scenes2d/elements.js";
+    import { SCENES as PRESETS } from "./src/scenes2d/index.js";
+    import blank from "./src/scenes2d/blank.js";
 
+    // the editor can also start from an empty canvas
+    const SCENES = { blank, ...PRESETS };
     const w = 640 / 2;
     const h = 480 / 2;
     const size = Vec2(w, h);
@@ -103,6 +108,7 @@
             scene.push(Line({ name: `id_${id}`, positions: [path[i].div(size).map(x => 2 * x - 1).scale(scale).add(center), path[i + 1].div(size).map(x => 2 * x - 1).scale(scale).add(center)], radius: 0.1, emissive: true, color: Color.WHITE }))
         }
         isNewScene = true;
+        sceneVersion++;
         path = [];
     })
     canvas.onMouseMove((x, y) => {
@@ -130,107 +136,6 @@
             exposedCanvas.reset();
         }
     });
-
-    // --- SDF Intercept ---
-    function sdfIntercept(init, dir, element) {
-        const maxIte = 50;
-        const epsilon = 1e-3;
-        let p = init;
-        let t = element.distanceTo(p);
-        let minT = t;
-        for (let i = 0; i < maxIte; i++) {
-            p = init.add(dir.scale(t * 0.999));
-            const d = element.distanceTo(p);
-            t += d;
-            if (d < epsilon) {
-                return [t, p.add(dir.scale(-epsilon))];
-            }
-            if (d > minT) return;
-            minT = d;
-        }
-        return;
-    }
-
-    // --- Scene Elements ---
-    function Line(args = {}) {
-        const { name, positions, color, radius, emissive } = args;
-        let v, n;
-        if (positions) {
-            v = positions[1].sub(positions[0]);
-            n = Vec2(-v.y, v.x).normalize();
-        }
-        const line = { name, positions, color, radius, emissive };
-        line.distanceTo = (p) => {
-            const x = p.sub(line.positions[0]);
-            const h = Math.min(1, Math.max(0, x.dot(v) / v.dot(v)));
-            return x.sub(v.scale(h)).length() - line.radius;
-        };
-        line.normal = (p) => {
-            const epsilon = 1e-3;
-            const f = line.distanceTo(p);
-            const fx = line.distanceTo(p.add(Vec2(epsilon, 0)));
-            const fy = line.distanceTo(p.add(Vec2(0, epsilon)));
-            return Vec2((fx - f) / epsilon, (fy - f) / epsilon).normalize();
-        };
-        line.sample = () => {
-            const r = Math.random();
-            return positions[0].scale(1 - r).add(positions[1].scale(r));
-        };
-        line.interceptWith = (init, dir) => {
-            const hit = sdfIntercept(init, dir, line);
-            if (hit) return [...hit, line.normal(hit[1])];
-        };
-        line.serialize = () => ({
-            type: "line",
-            name,
-            positions: positions.map(p => p.toArray()),
-            color: color.toArray(),
-            radius,
-            emissive
-        });
-        line.deserialize = (json) => Line({
-            name: json.name,
-            radius: json.radius,
-            emissive: json.emissive,
-            positions: json.positions.map(p => Vec2(p[0], p[1])),
-            color: Color.ofRGB(...json.color)
-        });
-        return line;
-    }
-
-    function Point(args = {}) {
-        const { name, position, color, radius, emissive } = args;
-        const point = { name, position, color, radius, emissive };
-        point.distanceTo = (p) => p.sub(point.position).length() - point.radius;
-        point.normal = (p) => p.sub(point.position).normalize();
-        point.sample = () => {
-            const theta = 2 * Math.PI * Math.random();
-            return Vec2(
-                point.radius * Math.cos(theta) + point.position.x,
-                point.radius * Math.sin(theta) + point.position.y
-            );
-        };
-        point.interceptWith = (init, dir) => {
-            const hit = sdfIntercept(init, dir, point);
-            if (hit) return [...hit, point.normal(hit[1])];
-        };
-        point.serialize = () => ({
-            type: "point",
-            name,
-            position: position.toArray(),
-            color: color.toArray(),
-            radius,
-            emissive
-        });
-        point.deserialize = (json) => Point({
-            name: json.name,
-            position: Vec2(json.position[0], json.position[1]),
-            color: Color.ofRGB(...json.color),
-            radius: json.radius,
-            emissive: json.emissive
-        });
-        return point;
-    }
 
     function intersectScene(init, dir, scene) {
         let closest = undefined;
@@ -312,8 +217,20 @@
         return c.scale(1 / emissiveElements.length);
     }
 
-    let scene = []
-
+    // --- Scene ---
+    let scene = [];
+    let loadedScene;
+    let sceneVersion = 0;
+    function loadScene(key) {
+        const { build, view } = SCENES[key];
+        scene = build();
+        center = view.center;
+        scale = view.scale;
+        cache = lightColorCache(cacheGridSpace);
+        loadedScene = key;
+        isNewScene = true;
+        sceneVersion++;
+    }
 
     // --- Render Functions ---
     function render(params) {
@@ -336,14 +253,15 @@
 
     let isFirstTime = true;
     function renderParallel(params) {
-        const memory = isNewScene ? { scene: scene.map(s => s.serialize()), isNewScene } : { isNewScene: false }
+        const memory = isNewScene ? { scene: scene.map(s => s.serialize()), sceneVersion } : {}
         isNewScene = false;
         return exposedCanvas
             .mapParallel((x, y, vars, memory) => {
                 const { scale, center, w, h, params, cacheGridSpace } = vars;
                 const { gamma, bounces, importanceSampling, samplesPerPxl, variance } = params;
-                let { scene: serializedScene, deserializedScene, isNewScene } = memory;
-                if (isNewScene && serializedScene) {
+                const { scene: serializedScene, sceneVersion, loadedVersion } = memory;
+                if (sceneVersion !== loadedVersion) {
+                    memory.loadedVersion = sceneVersion;
                     memory.deserializedScene = serializedScene
                         .map(elem => {
                             if ("point" === elem.type) {
@@ -408,11 +326,36 @@
         return exposedCanvas;
     }
 
+    // --- Parameters ---
+    const PARAMS = {
+        samplesPerPxl: 1,
+        bounces: 5,
+        variance: 0.01,
+        gamma: 0.5,
+        useCache: false,
+        mode: "parallel",
+        useParallel: true,
+        squareRender: false,
+        importanceSampling: false,
+        budget: 10000,
+        isBiased: true,
+        drawing: "blank",
+        ...localStorage.getItem("PARAMS_2D"),
+    };
+    if (!SCENES[PARAMS.drawing]) PARAMS.drawing = "blank";
+
     // --- Animation Loop ---
     const play = async ({ time, oldT }) => {
         const newT = new Date().getTime();
         const dt = (newT - oldT) * 1e-3;
         document.title = `2D Light, FPS: ${((1 / dt).toFixed(2))}`;
+        // switch here, between frames, so a frame of the previous scene is never accumulated
+        if (PARAMS.drawing !== loadedScene) {
+            loadScene(PARAMS.drawing);
+            canvas.fill();
+            if (PARAMS.mode === "gradual") exposedCanvas = canvas.gradual();
+            else exposedCanvas.reset();
+        }
         if (PARAMS.squareRender) {
             squareRender(PARAMS).paint();
         }
@@ -425,22 +368,14 @@
     };
     requestAnimationFrame(() => play({ oldT: new Date().getTime(), time: 0 }));
 
-    // --- Parameters & GUI ---
-    const PARAMS = localStorage.getItem("PARAMS_2D") ?? {
-        samplesPerPxl: 1,
-        bounces: 5,
-        variance: 0.01,
-        gamma: 0.5,
-        useCache: false,
-        mode: "parallel",
-        useParallel: true,
-        squareRender: false,
-        importanceSampling: false,
-        budget: 10000,
-        isBiased: true,
-    };
+    // --- GUI ---
 
     const pane = new Pane({ title: "Parameters" });
+    pane.addBinding(PARAMS, "drawing", {
+        label: "scene",
+        options: Object.fromEntries(Object.entries(SCENES).map(([key, { name }]) => [name, key]))
+    });
+    pane.addButton({ title: "reset scene" }).on("click", () => loadedScene = undefined);
     pane.addBinding(PARAMS, "samplesPerPxl", { min: 1, max: 10, step: 1 });
     pane.addBinding(PARAMS, "bounces", { min: 0, max: 10, step: 1 });
     pane.addBinding(PARAMS, "variance", { min: 0, max: 0.99, step: 0.01 });

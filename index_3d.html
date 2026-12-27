@@ -23,13 +23,11 @@
     import Camera, { PARAMS as CAMERA_PARAMS } from "./src/Camera.js";
     import Canvas from "./src/Canvas.js";
     import Color from "./src/Color.js";
-    import Scene from "./src/Scene.js";
-    import Triangle from "./src/Triangle.js";
-    import Sphere from "./src/Sphere.js";
+    import { SCENES, DEFAULT_SCENE } from "./src/scenes/index.js";
+    import { clearCache } from "./src/RayTrace.js";
     import Vec, { Vec2, Vec3 } from "./src/Vector.js";
     import { randomPointInSphere } from "./src/Utils.js";
     import Ray from "./src/Ray.js";
-    import { DiElectric, Metallic, Alpha } from "./src/Material.js";
     import { Pane } from "./tweakpane-4.0.4.min.js";
     import localStorage from "./src/LocalStorage.js"
 
@@ -55,9 +53,19 @@
     (() => {
         const w = 640/2;
         const h = 480/2;
+        const PARAMS = {
+            ...CAMERA_PARAMS,
+            mode: "parallel",
+            useParallel: true,
+            squareRender: false,
+            budget: 10000,
+            scene: DEFAULT_SCENE,
+            ...localStorage.getItem("PARAMS"),
+        };
+        if (!SCENES[PARAMS.scene]) PARAMS.scene = DEFAULT_SCENE;
+
         const canvas = Canvas.ofSize(w, h);
         let exposedCanvas = canvas.exposure();
-        const camera = new Camera({ lookAt: Vec3(1.5, 1.5, 1.5) }).orbit(3, 0, 0);
 
         // mouse handling
         let mousedown = false;
@@ -84,151 +92,32 @@
                 )
             ));
             mouse = newMouse;
-            if (PARAMS.mode === "gradual") {
-                canvas.fill();
-                exposedCanvas = canvas.gradual();
-            } else {
-                exposedCanvas.reset();
-            }
+            resetExposure();
         })
         canvas.onMouseWheel(({ deltaY }) => {
             camera.orbit(sphericalCoords => sphericalCoords.add(Vec3(deltaY * 0.001, 0, 0)));
+            resetExposure();
+        })
+        // scene
+        let scene;
+        let camera;
+        let loadedScene;
+        function loadScene(key) {
+            const { build, camera: { lookAt, orbit } } = SCENES[key];
+            scene = build();
+            camera = new Camera({ lookAt }).orbit(...orbit);
+            loadedScene = key;
+            clearCache();
+        }
+
+        function resetExposure() {
             if (PARAMS.mode === "gradual") {
                 canvas.fill();
                 exposedCanvas = canvas.gradual();
             } else {
                 exposedCanvas.reset();
             }
-        })
-        // scene
-        const scene = new Scene();
-        // room
-        scene.add(
-            Triangle
-                .builder()
-                .name("left-1")
-                .colors(Color.RED, Color.RED, Color.RED)
-                .positions(Vec3(3, 0, 3), Vec3(3, 0, 0), Vec3())
-                .build(),
-            Triangle
-                .builder()
-                .name("left-2")
-                .colors(Color.RED, Color.RED, Color.RED)
-                .positions(Vec3(), Vec3(0, 0, 3), Vec3(3, 0, 3))
-                .build(),
-            Triangle
-                .builder()
-                .name("right-1")
-                .colors(Color.GREEN, Color.GREEN, Color.GREEN)
-                .positions(Vec3(0, 3, 0), Vec3(3, 3, 0), Vec3(3, 3, 3))
-                .build(),
-            Triangle
-                .builder()
-                .name("right-2")
-                .colors(Color.GREEN, Color.GREEN, Color.GREEN)
-                .positions(Vec3(3, 3, 3), Vec3(0, 3, 3), Vec3(0, 3, 0))
-                .build(),
-            Triangle
-                .builder()
-                .name("bottom-1")
-                .colors(Color.WHITE, Color.WHITE, Color.WHITE)
-                .positions(Vec3(), Vec3(3, 0, 0), Vec3(3, 3, 0))
-                .build(),
-            Triangle
-                .builder()
-                .name("bottom-2")
-                .colors(Color.WHITE, Color.WHITE, Color.WHITE)
-                .positions(Vec3(3, 3, 0), Vec3(0, 3, 0), Vec3())
-                .build(),
-            Triangle
-                .builder()
-                .name("top-1")
-                .colors(Color.WHITE, Color.WHITE, Color.WHITE)
-                .positions(Vec3(3, 3, 3), Vec3(3, 0, 3), Vec3(0, 0, 3))
-                .build(),
-            Triangle
-                .builder()
-                .name("top-2")
-                .colors(Color.WHITE, Color.WHITE, Color.WHITE)
-                .positions(Vec3(0, 0, 3), Vec3(0, 3, 3), Vec3(3, 3, 3))
-                .build(),
-            Triangle
-                .builder()
-                .name("back-1")
-                .colors(Color.WHITE, Color.WHITE, Color.WHITE)
-                .positions(Vec3(), Vec3(0, 3, 0), Vec3(0, 3, 3))
-                .build(),
-            Triangle
-                .builder()
-                .name("back-2")
-                .colors(Color.WHITE, Color.WHITE, Color.WHITE)
-                .positions(Vec3(0, 3, 3), Vec3(0, 0, 3), Vec3())
-                .build(),
-
-        )
-        // add light and sphere
-        scene.add(
-            Triangle
-                .builder()
-                .name("light-1")
-                .colors(Color.WHITE, Color.WHITE, Color.WHITE)
-                .positions(Vec3(1, 1, 2.9), Vec3(2, 1, 2.9), Vec3(2, 2, 2.9))
-                .emissive(true)
-                .build(),
-            Triangle
-                .builder()
-                .name("light-2")
-                .colors(Color.WHITE, Color.WHITE, Color.WHITE)
-                .positions(Vec3(2, 2, 2.9), Vec3(1, 2, 2.9), Vec3(1, 1, 2.9))
-                .emissive(true)
-                .build(),
-            Sphere
-                .builder()
-                .radius(0.25)
-                .name("sphere-1")
-                .color(Color.ofRGB(1, 0, 1))
-                .material(Metallic(0.7))
-                .position(Vec3(1.5, 0.5, 1.5))
-                .build(),
-            Sphere
-                .builder()
-                .radius(0.25)
-                .name("metal-sphere")
-                .color(Color.WHITE)
-                .material(Metallic())
-                .position(Vec3(1.5, 2.5, 1.5))
-                .build(),
-            Sphere
-                .builder()
-                .radius(0.5)
-                .name("glass-sphere")
-                .color(Color.ofRGB(1, 1, 1))
-                .material(DiElectric(3))
-                .position(Vec3(1.0, 1.5, 1.0))
-                .build(),
-            Triangle
-                .builder()
-                .name("alpha-tri")
-                .colors(Color.ofRGB(1, 1, 0), Color.ofRGB(1, 1, 0), Color.ofRGB(1, 1, 0))
-                .material(Metallic())
-                .positions(Vec3(1, 0, 0), Vec3(0, 1, 0), Vec3(0, 0, 1))
-                .build(),
-            Triangle
-                .builder()
-                .name("alpha-tri-2")
-                .colors(Color.ofRGB(1, 1, 1), Color.ofRGB(1, 1, 1), Color.ofRGB(1, 1, 1))
-                .material(DiElectric(2))
-                .positions(Vec3(3, 1, 1), Vec3(3, 2, 1), Vec3(3, 1.5, 2))
-                .build(),
-            Sphere
-                .builder()
-                .radius(0.25)
-                .name("alpha-sphere")
-                .color(Color.ofRGB(0, 1, 1))
-                .position(Vec3(3, 1.5, 2))
-                .material(Alpha(0.25))
-                .build()
-        )
+        }
 
         function debugTrace(p, n, bounces) {
             if (n === undefined) exposedCanvas.fill();
@@ -260,6 +149,12 @@
         const play = async ({ time, oldT }) => {
             const newT = new Date().getTime();
             const dt = (new Date().getTime() - oldT) * 1e-3;
+            // switch here, between frames, so a frame of the previous scene is never accumulated
+            if (PARAMS.scene !== loadedScene) {
+                loadScene(PARAMS.scene);
+                canvas.fill();
+                resetExposure();
+            }
             if (PARAMS.squareRender) camera.squareShot(scene, PARAMS).to(exposedCanvas).paint();
             else if (PARAMS.useParallel) (await camera.parallelShot(scene, PARAMS).to(exposedCanvas)).paint();
             else camera.sceneShot(scene, PARAMS).to(exposedCanvas).paint();
@@ -273,16 +168,11 @@
         requestAnimationFrame(() => play({ oldT: new Date().getTime(), time: 0 }));
 
 
-        const PARAMS = {
-            ...CAMERA_PARAMS,
-            mode: "parallel",
-            useParallel: true,
-            squareRender: false,
-            budget: 10000,
-            ...localStorage.getItem("PARAMS"),
-        };
         // gui
         const pane = new Pane({ title: "Parameters" });
+        pane.addBinding(PARAMS, "scene", {
+            options: Object.fromEntries(Object.entries(SCENES).map(([key, { name }]) => [name, key]))
+        });
         pane.addBinding(PARAMS, "samplesPerPxl", { min: 1, max: 10, step: 1 });
         pane.addBinding(PARAMS, "bounces", { min: 0, max: 10, step: 1 });
         pane.addBinding(PARAMS, "variance", { min: 0, max: 0.1, step: 0.001 });
