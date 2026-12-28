@@ -42,6 +42,7 @@ export function Line(args = {}) {
         const fy = line.distanceTo(p.add(Vec2(0, epsilon)));
         return Vec2((fx - f) / epsilon, (fy - f) / epsilon).normalize();
     };
+    line.area = () => 2 * v.length() + 2 * Math.PI * line.radius;
     line.sample = () => {
         const r = Math.random();
         return positions[0].scale(1 - r).add(positions[1].scale(r));
@@ -73,6 +74,7 @@ export function Point(args = {}) {
     const point = { name, position, color, radius, emissive };
     point.distanceTo = (p) => p.sub(point.position).length() - point.radius;
     point.normal = (p) => p.sub(point.position).normalize();
+    point.area = () => 2 * Math.PI * point.radius;
     point.sample = () => {
         const theta = 2 * Math.PI * Math.random();
         return Vec2(

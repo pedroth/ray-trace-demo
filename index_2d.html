@@ -26,62 +26,16 @@
     import Vec, { Vec2 } from "./src/Vector.js";
     import { Pane } from "./tweakpane-4.0.4.min.js";
     import localStorage from "./src/LocalStorage.js";
-    import { sdfIntercept, Line, Point } from "./src/scenes2d/elements.js";
+    import { Line, Point } from "./src/scenes2d/elements.js";
+    import { rayTrace, randomRay, intersectScene, lightColorCache, WORKER_DEPENDENCIES } from "./src/RayTrace2D.js";
     import { SCENES } from "./src/scenes2d/index.js";
 
     // --- Canvas Setup ---
     const w = 320;
     const h = 240;
-    const cacheGridSpace = 0.01;
+    const cacheGridSpace = 0.025;
     const canvas = Canvas.ofSize(w, h);
     let exposedCanvas = canvas.exposure();
-    function lightColorCache(gridSpace) {
-        const point2ColorMap = {};
-        const point2Ite = {};
-        const ans = {};
-        ans.hash = (p) => {
-            const integerCoord = p.map(z => Math.floor(z / gridSpace));
-            const h = (integerCoord.x * 92837111) ^ (integerCoord.y * 689287499);
-            return h >> 0;
-        };
-        ans.set = (p, c) => {
-            const h = ans.hash(p);
-            if (h in point2ColorMap) {
-                point2Ite[h] = point2Ite[h] + 1;
-                point2ColorMap[h] = point2ColorMap[h].add(c.sub(point2ColorMap[h]).scale(1 / point2Ite[h]));
-            } else {
-                point2Ite[h] = 1;
-                point2ColorMap[h] = c;
-            }
-            return ans;
-        };
-        ans.get = p => {
-            const samples = 20;
-            const coin = Math.random() < 0.25;
-            if (!coin) return undefined;
-            let validSamples = 0;
-            const h = ans.hash(p);
-            let accColor = point2ColorMap[h];
-            if (!accColor) return undefined;
-            for (let i = 0; i < samples; i++) {
-                const theta = 2 * Math.PI * Math.random();
-                let v = Vec2(Math.cos(theta), Math.sin(theta));
-                const epsilon = v.scale(gridSpace / 3);
-                const p2 = p.add(epsilon);
-                const h = ans.hash(p2);
-                if (h in point2ColorMap) {
-                    accColor = accColor.add(point2ColorMap[h]);
-                    validSamples++;
-                }
-            }
-            if (validSamples === 0) return undefined;
-            return accColor.scale(1 / validSamples);
-
-            // const h = ans.hash(p);
-            // return Math.random() < 0.5 ? point2ColorMap[h] : undefined;
-        };
-        return ans;
-    }
     let cache = lightColorCache(cacheGridSpace);
 
     // --- Mouse Handling ---
@@ -125,86 +79,6 @@
             exposedCanvas.reset();
         }
     });
-
-    function intersectScene(init, dir, scene) {
-        let closest = undefined;
-        let minDist = Number.MAX_VALUE;
-        for (let i = 0; i < scene.length; i++) {
-            const e = scene[i];
-            const hit = e.interceptWith(init, dir);
-            if (hit) {
-                const [t, p, n] = hit;
-                if (t < minDist) {
-                    minDist = t;
-                    closest = [p, n, e];
-                }
-            }
-        }
-        return closest;
-    }
-
-    // --- Ray Tracing ---
-    function rayTrace(x, normal, options, scene, cache) {
-        const { bounces, importanceSampling, useCache } = options;
-        // Base case: no more bounces
-        if (bounces < 0) {
-            return importanceSampling ? colorFromLight(x, normal, scene) : Color.BLACK;
-        }
-
-        // Try cache first
-        if (useCache) {
-            const cachedColor = cache.get(x);
-            if (cachedColor) return cachedColor;
-        }
-
-        // Random direction, reflect if normal provided
-        const theta = 2 * Math.PI * Math.random();
-        let v = Vec2(Math.cos(theta), Math.sin(theta));
-        if (normal && v.dot(normal) < 0) v = v.scale(-1);
-
-        // Intersect scene
-        const hit = intersectScene(x, v, scene);
-        // If no hit, return black
-        if (!hit) return Color.BLACK;
-
-        const [p, n, e] = hit;
-        const albedo = e.color;
-        const isEmissive = e.emissive;
-        // If emissive, cache and return color
-        if (isEmissive) {
-            if (useCache) {
-                cache.set(x, albedo)
-            }
-            return albedo;
-        }
-
-        // Recursive ray trace
-        const scatterColor = rayTrace(p, n, { ...options, bounces: bounces - 1 }, scene, cache)
-        const attenuation = Math.abs(n.dot(v));
-
-        const finalC = scatterColor.scale(Math.PI/ 2).mul(albedo).scale(attenuation);
-        if (useCache) { cache.set(p, finalC); }
-        return finalC;
-    }
-
-    function colorFromLight(p, n, scene) {
-        const emissiveElements = scene.filter((e) => e.emissive);
-        let c = Color.BLACK;
-        for (let i = 0; i < emissiveElements.length; i++) {
-            const light = emissiveElements[i];
-            const lightP = light.sample();
-            const v = lightP.sub(p).normalize();
-            const hit = intersectScene(p, v, scene);
-            if (hit) {
-                const [p, n, e] = hit;
-                const color = e.color;
-                if (e.emissive) {
-                    c = c.add(color);
-                }
-            }
-        }
-        return c.scale(1 / emissiveElements.length);
-    }
 
     function debugTrace(x, normal, bounces) {
         if (bounces < 0) return;
@@ -281,10 +155,8 @@
             const p = Vec2(px, py);
             let c = Color.BLACK;
             for (let i = 0; i < samplesPerPxl; i++) {
-                const theta = 2 * Math.PI * Math.random();
-                let v = Vec2(Math.cos(theta), Math.sin(theta));
-                const epsilon = v.scale(variance);
-                c = c.add(rayTrace(p.add(epsilon), undefined, params, scene, cache));
+                const epsilon = randomRay().dir.scale(variance);
+                c = c.add(rayTrace(randomRay(p.add(epsilon)), scene, params, cache));
             }
             return c.scale(invSamples);
         });
@@ -316,16 +188,14 @@
                     const isBiased = params.isBiased;
                     const invSamples = (isBiased ? bounces : 1) / samplesPerPxl
                     for (let i = 0; i < samplesPerPxl; i++) {
-                        const theta = 2 * Math.PI * Math.random();
-                        let v = Vec2(Math.cos(theta), Math.sin(theta));
-                        const epsilon = v.scale(variance);
-                        c = c.add(rayTrace(p.add(epsilon), undefined, params, memory.deserializedScene, memory.cache));
+                        const epsilon = randomRay().dir.scale(variance);
+                        c = c.add(rayTrace(randomRay(p.add(epsilon)), memory.deserializedScene, params, memory.cache));
                     }
                     return c.scale(invSamples);
                 }
                 return Color.random();
             },
-                [rayTrace, colorFromLight, intersectScene, Line, Point, sdfIntercept, lightColorCache]
+                WORKER_DEPENDENCIES
             )
             .run(
                 { center: center.toArray(), scale, w, h, params , cacheGridSpace},
@@ -345,12 +215,10 @@
                 scale * (2 * Math.random() - 1) + center.x,
                 scale * (2 * Math.random() - 1) + center.y
             );
-            const theta = 2 * Math.PI * Math.random();
-            let v = Vec2(Math.cos(theta), Math.sin(theta));
-            const epsilon = v.scale(variance);
+            const epsilon = randomRay().dir.scale(variance);
             p = p.add(epsilon);
             let c = Color.BLACK;
-            c = c.add(rayTrace(p, undefined, params, scene, cache));
+            c = c.add(rayTrace(randomRay(p), scene, params, cache));
             p = p.sub(center).scale(1 / scale);
             p = p.add(Vec2(1, 1)).scale(0.5);
             p = p.mul(Vec2(w, h));
@@ -373,7 +241,7 @@
         mode: "parallel",
         useParallel: true,
         squareRender: false,
-        importanceSampling: false,
+        importanceSampling: true,
         budget: 10000,
         isBiased: true,
         scene: "room",

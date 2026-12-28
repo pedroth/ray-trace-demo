@@ -6,7 +6,7 @@ export default {
     name: "Zigzag corridor",
     view: { ...VIEW, scale: 3.5 },
     build: () => [
-        lamp("light", Vec2(-2.4, -1.4), Color.WHITE.scale(0.4), 0.3),
+        lamp("light", Vec2(-2.4, -1.4), Color.WHITE, 0.3),
         wall("top", Vec2(-3, 2), Vec2(3, 2)),
         wall("bottom", Vec2(-3, -2), Vec2(3, -2)),
         wall("left", Vec2(-3, -2), Vec2(-3, 2)),
